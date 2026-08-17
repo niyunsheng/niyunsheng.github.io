@@ -20,7 +20,9 @@ That asymmetry is the entire decision rule. Dense causal attention is core-atten
 
 ## The Absorption Identity
 
-MLA caches a compressed latent $\mathbf{c}^{KV}_t \in \mathbb{R}^{d_c}$ per token and reconstructs keys and values from it with per-head up-projections $W^{UK}_h$ and $W^{UV}_h$. The non-positional part of the score for head $h$ is
+MLA caches a compressed latent $\mathbf{c}^{KV}_t \in \mathbb{R}^{d_c}$ per token and reconstructs keys and values from it with per-head up-projections $W^{UK}_h$ and $W^{UV}_h$.
+
+Indices: $i$ = query position (attention row; just one during decode), $j$ = key position (column, over the cached tokens $j \le i$), $h$ = head. So $\mathbf{h}\_i$ is the hidden state at $i$, $\mathbf{c}^{KV}\_j$ the cached latent at $j$, and $p\_{h,ij}$ the score $s\_{h,ij}$ after softmax over $j$. The non-positional ("nope") part of the score is
 
 {{< math >}}
 $$
@@ -32,15 +34,15 @@ $$
 $$
 {{< /math >}}
 
-Matrix multiplication is associative, so $W^{UK}_h$ can be applied to the query instead of the key. The key never has to exist. Symmetrically on the output side:
+Matrix multiplication is associative, so $W^{UK}_h$ can be applied once to the query $i$ instead of to every key $j$. The key never has to exist. Symmetrically on the output side:
 
 {{< math >}}
 $$
-\mathbf{o}_{h,i} = \sum_j p_{h,ij} \left( W^{UV}_h \mathbf{c}^{KV}_j \right) = W^{UV}_h \left( \sum_j p_{h,ij}\, \mathbf{c}^{KV}_j \right)
+\mathbf{o}_{h,i} = \sum_{j \le i} p_{h,ij} \left( W^{UV}_h \mathbf{c}^{KV}_j \right) = W^{UV}_h \left( \sum_{j \le i} p_{h,ij}\, \mathbf{c}^{KV}_j \right)
 $$
 {{< /math >}}
 
-so $W^{UV}_h$ moves outside the attention sum and gets applied once per query token rather than once per cached token.
+so $W^{UV}_h$ moves outside the sum: applied once per query $i$ instead of once per cached token $j$ — and the number of $j$ grows with sequence length while the number of $i$ does not.
 
 Two things do *not* absorb. The RoPE part of the key ($k_{pe}$, shared across heads) has a position-dependent rotation between $W^Q$ and $W^{UK}$, which breaks associativity — that is precisely why MLA carries a decoupled RoPE dimension at all, and why the absorbed score is computed as two separate matmuls that get summed. And the softmax sits between $W^{UK}$ and $W^{UV}$, so the two absorptions are independent of each other.
 
