@@ -1,8 +1,9 @@
 ---
 title: "One Formula, Two Jobs: How RoPE and Timestep Embedding Are Built"
+slug: "rope-and-timestep-embedding"
 date: 2026-08-06T12:00:00+08:00
 draft: false
-tags: ["RoPE", "Timestep Embedding", "DiT", "Positional Encoding"]
+tags: ["RoPE", "Timestep Embedding", "DiT"]
 categories: ["Video Generation"]
 summary: "RoPE and diffusion timestep embedding share the same sinusoidal skeleton and even the same frequency table. This note builds both from angular frequency up, and explains what base / max_period actually control."
 series: ["Video Generation Theory"]

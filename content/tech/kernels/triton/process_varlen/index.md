@@ -1,8 +1,9 @@
 ---
 title: "Strategies for Handling Variable-Length Sequences (Varlen) in Triton"
+slug: "triton-varlen-strategies"
 date: 2026-03-10T22:00:00+08:00
 draft: true
-tags: ["Triton", "Varlen", "GPU Optimization"]
+tags: ["Triton", "Varlen"]
 categories: ["Kernels"]
 summary: "An analysis of different methods for mapping global threads or blocks to specific samples when processing variable-length sequences (varlen) in Triton"
 ---

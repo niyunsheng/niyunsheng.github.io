@@ -1,9 +1,11 @@
 ---
 title: "Deep Dive into Triton GEMM Optimization: From Naive Tiling to Hopper TMA"
+slug: "triton-gemm-tiling-tma"
 date: 2026-02-11T00:39:00+08:00
 draft: false
-tags: ["Triton", "GEMM", "Tiling", "TMA", "Swizzing"]
+tags: ["Triton", "GEMM", "Tiling", "TMA", "Swizzling"]
 categories: ["Kernels"]
+series: ["GEMM Optimization"]
 summary: "A step-by-step guide to optimizing GEMM in Triton, covering Tiling, Autotuning, L2 Cache Optimizations, and Hopper TMA."
 ---
 

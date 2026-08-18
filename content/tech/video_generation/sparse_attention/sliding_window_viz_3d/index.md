@@ -1,5 +1,6 @@
 ---
 title: "Visualizing 3D Attention: Bridging the Gap Between 1D Sequences and 3D Space"
+slug: "3d-sliding-window-attention-viz"
 date: 2026-01-26T23:30:00+08:00
 draft: false
 tags: ["Sparse Attention", "Visualization"]

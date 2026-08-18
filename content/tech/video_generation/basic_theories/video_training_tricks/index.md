@@ -1,14 +1,15 @@
 ---
 title: "The Devil in the Details: Engineering Tricks for SOTA Video Models"
+slug: "video-training-tricks"
 date: 2026-02-25T22:00:00+08:00
 draft: false
-tags: ["DiT", "Flow Matching",  "RoPE", "Training Stability"]
+tags: ["DiT", "Flow Matching", "RoPE", "Training Stability"]
 categories: ["Video Generation"]
 summary: "Theory is clean, but training is messy. This note covers 5 essential engineering tricks—from Timestep Shifting to 3D RoPE—that stabilize training and boost performance."
 series: ["Video Generation Theory"]
 ---
 
-In Last Part [From DDPM to Flow Matching](/from-ddpm-to-flow-matching-the-evolution-of-generative-trajectories/), we covered the clean theory of Flow Matching. However, making a massive 13B-parameter HunyuanVideo converge isn't just about math; it requires rigorous engineering.
+In Last Part [From DDPM to Flow Matching](/ddpm-to-flow-matching/), we covered the clean theory of Flow Matching. However, making a massive 13B-parameter HunyuanVideo converge isn't just about math; it requires rigorous engineering.
 
 How do models like **Stable Diffusion 3 (SD3)**, **HunyuanVideo**, and **Wan** actually train? 
 Here are the practical engineering tricks across the Time and Space dimensions.

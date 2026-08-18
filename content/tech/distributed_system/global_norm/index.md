@@ -1,7 +1,8 @@
 ---
 title: "Computing Global Gradient Norm in Distributed Training: TP, DP_Shard, DP_Replicate, EP, and PP"
+slug: "global-grad-norm-hybrid-parallel"
 date: 2026-03-21T07:02:02+08:00
-tags: ["Gradient Clipping", "FSDP", "HSDP", "TP", "EP", "PP"]
+tags: ["Parallelism", "Gradient Clipping", "FSDP"]
 categories: ["Distributed System"]
 summary: "A mathematical and engineering guide to calculating the exact global gradient norm across complex hybrid parallel training topologies. This post details the required hierarchical synchronization sequence across TP, DP, EP, and PP process groups to compute the norm without materializing full tensors, preventing double-counting and OOM errors."
 ---

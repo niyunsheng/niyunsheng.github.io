@@ -3,7 +3,7 @@ title: "Absorbed MLA vs. Naive MLA: Same Linear FLOPs, 3.4x Core Attention"
 slug: "absorbed-mla-vs-naive-mla"
 date: 2026-08-02T09:30:00+08:00
 draft: false
-tags: ["MLA", "DeepSeek", "KV Cache", "FLOPs", "Roofline", "Sparse Attention", "Decode"]
+tags: ["MLA", "DeepSeek", "KV Cache", "FLOPs", "Roofline", "Sparse Attention"]
 categories: ["System Optimization"]
 summary: "Matrix absorption rewrites MLA to attend directly on the compressed latent. A side-by-side PyTorch implementation plus a FLOPs breakdown shows the token-linear cost is bit-for-bit identical while core attention gets 3.4x more expensive — which is exactly why dense causal training keeps the naive form and sparse attention (DSA) training uses the absorbed one."
 ---
@@ -387,4 +387,4 @@ The absorbed path gathers a single 576-dim latent per selected token, shared acr
 | decode | negligible, $O(S)$ GEMV | KV cache bandwidth | **absorbed** — $71\times$ less traffic, FLOPs are free |
 | sparse (DSA), train | reduced, $O(Sk)$ | gather bandwidth | **absorbed** — no cross-query amortization to lose; $3.4\times$ applies to a small term |
 
-The one-line version: **absorption trades a fixed $3.4\times$ on core attention FLOPs for a fixed $71\times$ on KV memory traffic, at zero change to token-linear FLOPs.** Pick the side of that trade your bottleneck is on. For the roofline machinery behind "which side am I on", see [Roofline Analysis of LLMs on H200](/roofline-analysis-of-llms-on-h200-performance-modeling-and-recomputation-strategies/); for how tiled attention kernels avoid materializing anything, see [Demystifying FlashAttention](/demystifying-flashattention-forward-backward-and-triton-implementation/).
+The one-line version: **absorption trades a fixed $3.4\times$ on core attention FLOPs for a fixed $71\times$ on KV memory traffic, at zero change to token-linear FLOPs.** Pick the side of that trade your bottleneck is on. For the roofline machinery behind "which side am I on", see [Roofline Analysis of LLMs on H200](/roofline-llm-h200/); for how tiled attention kernels avoid materializing anything, see [Demystifying FlashAttention](/flash-attention-forward-backward-triton/).

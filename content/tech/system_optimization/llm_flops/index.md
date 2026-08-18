@@ -1,9 +1,11 @@
 ---
 title: "Beyond Theoretical FLOPs: Analyzing MFU, HFU, and Attention Overhead in Transformers"
+slug: "llm-flops-mfu-hfu"
 date: 2026-01-31T09:30:00+08:00
 draft: false
-tags: ["MFU", "HFU", "FLOPs", "GEMM", "Flash Attention"]
+tags: ["MFU", "FLOPs", "GEMM", "Flash Attention"]
 categories: ["System Optimization"]
+series: ["Performance Modeling"]
 summary: "A rigorous breakdown of FLOPs in Llama-style architectures, deriving the relationship between linear projections and quadratic attention overhead, with insights into sample packing efficiency."
 ---
 

@@ -1,5 +1,6 @@
 ---
 title: "From DDPM to Flow Matching: The Evolution of Generative Trajectories"
+slug: "ddpm-to-flow-matching"
 date: 2026-02-03T23:30:00+08:00
 draft: false
 tags: ["DiT", "DDPM", "Flow Matching", "Classifier-Free Guidance"]

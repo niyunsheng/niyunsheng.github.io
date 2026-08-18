@@ -1,9 +1,11 @@
 ---
 title: "Roofline Analysis of LLMs on H200: Performance Modeling and Recomputation Strategies"
+slug: "roofline-llm-h200"
 date: 2026-02-09T23:20:00+08:00
 draft: false
-tags: ["MFU", "FLOPs", "MBU", "Roofline", "H200", "Recomputation"]
+tags: ["MFU", "FLOPs", "Roofline", "H200", "Recomputation"]
 categories: ["System Optimization"]
+series: ["Performance Modeling"]
 summary: "A quantitative Roofline analysis of LLMs on NVIDIA H200. We derive compute-bound thresholds, analyze the 1:10 communication bottleneck, and propose optimal strategies for activation recomputation and operator fusion to maximize hardware efficiency."
 ---
 

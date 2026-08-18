@@ -1,5 +1,6 @@
 ---
 title: "From DiT to Hunyuan: The Evolution of adaLN-Zero in Generative Models"
+slug: "adaln-zero-dit-sd3-hunyuan"
 date: 2026-02-02T23:30:00+08:00
 draft: false
 tags: ["DiT", "DDPM", "Flow Matching"]

@@ -1,5 +1,6 @@
 ---
 title: "Demystifying FlashAttention: Forward, Backward, and Triton Implementation"
+slug: "flash-attention-forward-backward-triton"
 date: 2026-03-15T22:00:00+08:00
 draft: false
 tags: ["Triton", "Flash Attention"]

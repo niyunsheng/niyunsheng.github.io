@@ -1,7 +1,8 @@
 ---
 title: "Loss Reduction in Distributed Training"
+slug: "loss-reduction-dp-cp"
 date: 2026-03-21T15:41:55+08:00
-tags: ["LLM", "Video Generation", "CP", "DP"]
+tags: ["Parallelism", "Context Parallelism"]
 categories: ["Distributed System"]
 summary: "An analysis of how Data Parallelism (DP) and Context Parallelism (CP) affect loss reduction, and how to maintain mathematical equivalence between distributed and single-device training for LLM and Video DiT models."
 ---

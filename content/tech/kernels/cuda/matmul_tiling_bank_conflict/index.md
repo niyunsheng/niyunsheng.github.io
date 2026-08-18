@@ -1,8 +1,10 @@
 ---
 title: "Progressive CUDA GEMM Optimization: From Memory-Bound to Swizzling"
+slug: "cuda-gemm-bank-conflict-swizzling"
 date: 2026-03-22T08:00:00+08:00
 tags: ["CUDA", "GEMM", "Shared Memory", "Bank Conflict", "Swizzling"]
 categories: ["Kernels"]
+series: ["GEMM Optimization"]
 summary: "A step-by-step guide to optimizing FP32 CUDA GEMM kernels. Learn how to overcome warp-level memory coalescing bottlenecks, eliminate 32-way shared memory bank conflicts using memory padding, and implement zero-waste XOR address swizzling."
 ---
 

@@ -1,9 +1,11 @@
 ---
 title: "GPU & Network Constants"
+slug: "gpu-network-constants"
 date: 2026-01-25T23:21:35+08:00
 draft: false
-tags: ["NVIDIA", "A100", "H200", "B300", "Infiniband"]
+tags: ["GPU Specs", "H200", "Interconnect"]
 categories: ["Hardware"]
+series: ["Performance Modeling"]
 summary: "A quick reference of Dense FLOPS and Unidirectional Bandwidth for A100, H100, H200, and Blackwell."
 ---
 
