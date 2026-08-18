@@ -3,9 +3,9 @@ title: "Visualizing 3D Attention: Bridging the Gap Between 1D Sequences and 3D S
 date: 2026-01-26T23:30:00+08:00
 draft: false
 tags: ["Sparse Attention", "Visualization"]
-categories: "Video Generation"
+categories: ["Video Generation"]
 summary: "An interactive tool to visualize the mapping between 1D token sequences and 3D (T, H, W) sliding windows."
-series: "3D Sparse Attention"
+series: ["3D Sparse Attention"]
 ---
 
 ## How 3D Sliding Attention Works
