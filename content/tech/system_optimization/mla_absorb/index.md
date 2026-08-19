@@ -10,6 +10,10 @@ summary: "Matrix absorption rewrites MLA to attend directly on the compressed la
 
 Multi-head Latent Attention (MLA) has two mathematically equivalent execution forms. The **naive** form up-projects the compressed latent back into per-head keys and values and then runs ordinary MHA. The **absorbed** form folds the up-projection matrices into the query and the output, so attention runs directly on the latent, which behaves like a single shared (MQA-style) KV head.
 
+![](./mha_mqa_mode_of_MLA.png)
+
+*Figure 7 of the [DeepSeek-V3.2 technical report](https://arxiv.org/abs/2512.02556). The paper calls these the **MHA mode** (a) and the **MQA mode** (b) of MLA; this post calls them naive and absorbed. The coloured arrows are the two absorption identities derived below: in (a), $W^{UK}_h$ and $W^{UV}_h$ are applied to the cached latent to rebuild per-head keys and values; in (b) the same two matrices have moved — $W^{UK}_h$ onto the query ($\mathbf{q}^C \to \mathbf{q}^A$) and $W^{UV}_h$ onto the output ($\mathbf{o}^C \to \mathbf{o}$) — so core attention runs against a single shared $[\mathbf{c}^{KV}_t; \mathbf{k}^R_t]$ entry. The paper's caption states the decision rule this post derives from first principles: MHA mode for training and prefilling, MQA mode for decoding.*
+
 They produce identical outputs from identical weights. They do *not* have identical cost, and the difference is sharply localized:
 
 * **Token-linear FLOPs are exactly the same.** Absorption moves work around; it does not remove it.
