@@ -26,7 +26,19 @@ That asymmetry is the entire decision rule. Dense causal attention is core-atten
 
 MLA caches a compressed latent $\mathbf{c}^{KV}_t \in \mathbb{R}^{d_c}$ per token and reconstructs keys and values from it with per-head up-projections $W^{UK}_h$ and $W^{UV}_h$.
 
-Indices: $i$ = query position (attention row; just one during decode), $j$ = key position (column, over the cached tokens $j \le i$), $h$ = head. So $\mathbf{h}\_i$ is the hidden state at $i$, $\mathbf{c}^{KV}\_j$ the cached latent at $j$, and $p\_{h,ij}$ the score $s\_{h,ij}$ after softmax over $j$. The non-positional ("nope") part of the score is
+Indices: $i$ = query position (attention row; just one during decode), $j$ = key position (column, over the cached tokens $j \le i$), $h$ = head. So $\mathbf{h}_i$ is the hidden state at $i$ and $\mathbf{c}^{KV}_j$ the cached latent at $j$.
+
+The score is two independent contractions added together — a non-positional ("nope") part over $d_{\text{nope}} = 128$ dims and a decoupled RoPE part over $d_{\text{rope}} = 64$ — and the attention weight is the softmax of their **sum**:
+
+{{< math >}}
+$$
+s_{h,ij} = s^{\text{nope}}_{h,ij} + s^{\text{rope}}_{h,ij},
+\qquad
+p_{h,ij} = \operatorname*{softmax}_{j\,\le\,i}\; \frac{s_{h,ij}}{\sqrt{d_{\text{nope}} + d_{\text{rope}}}}
+$$
+{{< /math >}}
+
+Only the first term absorbs. It is
 
 {{< math >}}
 $$
@@ -38,7 +50,21 @@ $$
 $$
 {{< /math >}}
 
-Matrix multiplication is associative, so $W^{UK}_h$ can be applied once to the query $i$ instead of to every key $j$. The key never has to exist. Symmetrically on the output side:
+Matrix multiplication is associative, so $W^{UK}_h$ can be applied once to the query $i$ instead of to every key $j$. The key never has to exist.
+
+The RoPE term does not absorb. Writing $R_i$ for the rotation at position $i$, and using $R_i^\top R_j = R_{j-i}$:
+
+{{< math >}}
+$$
+s^{\text{rope}}_{h,ij}
+  = \left(R_i W^{QR}_h \mathbf{h}_i\right)^{\!\top} \left(R_j W^{KR} \mathbf{h}_j\right)
+  = \mathbf{h}_i^\top \left(W^{QR}_h\right)^{\!\top} R_{j-i}\, W^{KR} \mathbf{h}_j
+$$
+{{< /math >}}
+
+Two things to read off this. $W^{KR}$ carries **no head index** — there is one $64$-dim rope key per token, shared by every head, and that is true in *both* execution forms; absorption is not what makes the rope side shared. And the $R_{j-i}$ wedged between the two projections depends on $i$ *and* $j$, so unlike $W^{UK}_h$ there is no fixed matrix to precompute into either side. That is why MLA carries a decoupled RoPE dimension at all, and why the absorbed score is computed as two matmuls that get summed rather than one.
+
+Symmetrically on the output side — and note the sum runs over $\mathbf{c}^{KV}_j$ alone, so the value is $d_c = 512$ wide while the key is $512 + 64$:
 
 {{< math >}}
 $$
@@ -48,7 +74,7 @@ $$
 
 so $W^{UV}_h$ moves outside the sum: applied once per query $i$ instead of once per cached token $j$ — and the number of $j$ grows with sequence length while the number of $i$ does not.
 
-Two things do *not* absorb. The RoPE part of the key ($k_{pe}$, shared across heads) has a position-dependent rotation between $W^Q$ and $W^{UK}$, which breaks associativity — that is precisely why MLA carries a decoupled RoPE dimension at all, and why the absorbed score is computed as two separate matmuls that get summed. And the softmax sits between $W^{UK}$ and $W^{UV}$, so the two absorptions are independent of each other.
+The softmax sits between $W^{UK}$ and $W^{UV}$, so the two absorptions are independent of each other — and neither of them ever touches the rope slice. In the absorbed form the rope part contributes to the *score* and nothing else: it never reaches the output, which is why $W^{UV}_h$ is a $[d_v \times d_c] = [128 \times 512]$ matrix and dimensionally could not act on those 64 dims even if you wanted it to.
 
 ## Reference Implementation
 
