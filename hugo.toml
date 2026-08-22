@@ -104,3 +104,13 @@ copyright = "Content is licensed under [CC BY-NC-SA 4.0](https://creativecommons
 [services]
   [services.googleAnalytics]
     id = 'G-474RHLSHSZ'
+# Keep Goldmark's hands off math spans: without this, Markdown's `_` emphasis
+# rule eats subscripts inside `$...$` before KaTeX ever sees them.
+[markup]
+  [markup.goldmark]
+    [markup.goldmark.extensions]
+      [markup.goldmark.extensions.passthrough]
+        enable = true
+        [markup.goldmark.extensions.passthrough.delimiters]
+          block  = [['\[', '\]'], ['$$', '$$']]
+          inline = [['\(', '\)'], ['$', '$']]
