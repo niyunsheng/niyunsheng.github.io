@@ -102,7 +102,7 @@ A frequent misreading:
 
 RoPE does not produce a position vector to add onto the token embedding. It **rotates** query and key. Split the rotary dimensions into 2D groups $(x_0,x_1), (x_2,x_3), \ldots$, give group $i$ the frequency $\omega_i$, and rotate by $\theta_i(p) = p\omega_i$:
 
-$$\begin{bmatrix} x^{\prime}\_{2i} \\\\ x^{\prime}\_{2i+1} \end{bmatrix} = R(p\omega_i) \begin{bmatrix} x_{2i} \\\\ x_{2i+1} \end{bmatrix}, \qquad R(\theta) = \begin{bmatrix} \cos\theta & -\sin\theta \\\\ \sin\theta & \cos\theta \end{bmatrix}$$
+$$\begin{bmatrix} x^{\prime}_{2i} \\ x^{\prime}\_{2i+1} \end{bmatrix} = R(p\omega_i) \begin{bmatrix} x_{2i} \\ x_{2i+1} \end{bmatrix}, \qquad R(\theta) = \begin{bmatrix} \cos\theta & -\sin\theta \\ \sin\theta & \cos\theta \end{bmatrix}$$
 
 **Why this expresses relative position.** Put query vector $\mathbf{q}_i$ at position $p$ and key vector $\mathbf{k}_i$ at position $n$. Their per-group dot product is
 

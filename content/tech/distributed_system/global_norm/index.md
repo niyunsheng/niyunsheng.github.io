@@ -59,7 +59,7 @@ A critical prerequisite before calculating the gradient norm is that the gradien
 2. `Reduce-Scatter` across `DP_Shard`: Reduces the full-sized gradients and scatters the partitioned shards across the DP_Shard process group. Each rank now only holds its designated gradient shard.
 3. `All-Reduce (MEAN)` across `DP_Replicate`: Synchronizes these resulting gradient shards across the `DP_Replicate` process group.
 
-After this tensor-level synchronization sequence is complete, the final gradient shards for the exact same parameter chunk are mathematically identical across all ranks within the DP_Replicate group ($g_{local\\_sync}$).
+After this tensor-level synchronization sequence is complete, the final gradient shards for the exact same parameter chunk are mathematically identical across all ranks within the DP_Replicate group ($g_{local\_sync}$).
 
 Because these tensors are already identical across replicas, any mathematical operations performed locally on them will yield identical scalar results. Therefore, to compute the exact squared L2 norm for a single parameter ($\|g\|_2^2$), we sum the local squared norms exclusively across the dimensions where the parameter is mutually exclusively sharded (`TP` and `DP_Shard`).
 

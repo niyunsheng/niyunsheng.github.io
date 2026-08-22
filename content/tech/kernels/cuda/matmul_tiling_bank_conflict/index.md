@@ -9,7 +9,7 @@ summary: "A step-by-step guide to optimizing FP32 CUDA GEMM kernels. Learn how t
 ---
 
 This article explores the progressive optimization of FP32 General Matrix Multiplication (GEMM) on NVIDIA GPUs. By evolving from a naive memory-bound implementation to an architecturally aware kernel utilizing tiling and XOR swizzling, we achieve a 10.5x speedup on an RTX 3060 Ti.
-The following results were measured for $M=N=K=4096$ with $TILE\\_SIZE=32$.
+The following results were measured for $M=N=K=4096$ with $TILE\_SIZE=32$.
 
 | Optimization Phase          | Execution Time (ms) | Key Improvement / Bottleneck Addressed |
 |-----------------------------|---------------------|---------------------------|

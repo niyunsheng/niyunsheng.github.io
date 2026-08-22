@@ -19,7 +19,7 @@ The Denoising Diffusion Probabilistic Model (DDPM) treats generation as **Revers
 * **Reverse Chain ($p_\theta$)**: The model's goal is to learn the reverse transitions—predicting the noise added at each step to "repair" the image from $x_T$ back to $x_0$.
 
 **The Math: From Step-by-Step to One-Step**
-The noise schedule is defined by $\beta_t$ (variance). To verify the state at any step $t$ without iterating, we define $\alpha_t = 1 - \beta_t$ and its cumulative product $\bar{\alpha}_t = \prod\_{s=1}^t \alpha_s$.
+The noise schedule is defined by $\beta_t$ (variance). To verify the state at any step $t$ without iterating, we define $\alpha_t = 1 - \beta_t$ and its cumulative product $\bar{\alpha}_t = \prod_{s=1}^t \alpha_s$.
 This allows us to sample $x_t$ directly from $x_0$:
 $$x_t = \sqrt{\bar{\alpha}_t}x_0 + \sqrt{1-\bar{\alpha}_t}\epsilon$$
 

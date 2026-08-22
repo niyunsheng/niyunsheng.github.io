@@ -155,12 +155,12 @@ $$\text{MFU}_{\text{None}} = \frac{72 + 12r}{32 + 64 + 6.15r + 16r} = \frac{72 +
 **Case 2: Recompute FA Only**
 Requires executing FA forward passes twice.
 
-$$\text{MFU}_{\text{FA\\_only}} = \frac{72 + 12r}{96 + 22.15r + 6.15r} = \frac{72 + 12r}{96 + 28.3r}$$
+$$\text{MFU}_{\text{FA\_only}} = \frac{72 + 12r}{96 + 22.15r + 6.15r} = \frac{72 + 12r}{96 + 28.3r}$$
 
 **Case 3: Recompute GEMM Only (Selective Checkpointing)**
 Requires executing GEMM forward passes twice.
 
-$$\text{MFU}_{\text{Gemm\\_only}} = \frac{72 + 12r}{96 + 22.15r + 32} = \frac{72 + 12r}{128 + 22.15r}$$
+$$\text{MFU}_{\text{Gemm\_only}} = \frac{72 + 12r}{96 + 22.15r + 32} = \frac{72 + 12r}{128 + 22.15r}$$
 
 **Case 4: Full Activation Checkpointing**
 Requires executing both GEMM and FA forward passes twice.
