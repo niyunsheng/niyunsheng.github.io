@@ -1,10 +1,33 @@
+// nvcc -arch=sm_90 --ptxas-options=-v gemm_nk_test.cu -lcublas -o gemm_nk_test && ./gemm_nk_test
 #include <stdio.h>
 #include <stdlib.h>
 #include <cuda_runtime.h>
+#include <cublas_v2.h>
+
+#define CUDA_CHECK(call)                                                       \
+    do {                                                                       \
+        cudaError_t err__ = (call);                                            \
+        if (err__ != cudaSuccess) {                                            \
+            fprintf(stderr, "CUDA error %s:%d: %s\n", __FILE__, __LINE__,     \
+                    cudaGetErrorString(err__));                                \
+            exit(EXIT_FAILURE);                                                \
+        }                                                                      \
+    } while (0)
+
+#define CUBLAS_CHECK(call)                                                     \
+    do {                                                                       \
+        cublasStatus_t st__ = (call);                                          \
+        if (st__ != CUBLAS_STATUS_SUCCESS) {                                   \
+            fprintf(stderr, "cuBLAS error %s:%d: %d\n", __FILE__, __LINE__,   \
+                    (int)st__);                                                \
+            exit(EXIT_FAILURE);                                                \
+        }                                                                      \
+    } while (0)
+
 
 #define TILE_SIZE 32
 #define WARMUP_ITER 2
-#define RUN_ITER 1
+#define RUN_ITER 2
 
 // ---------------------------------------------------------
 // Kernel 1: Naive Implementation (Global Memory Only)
@@ -26,31 +49,30 @@ __global__ void kernel_naive_nk(float* A, float* B, float* C, int M, int N, int 
 }
 
 // ---------------------------------------------------------
-// Kernel 2: Shared Memory (Severe Bank Conflicts)
+// Kernel 2: Shared Memory
 // ---------------------------------------------------------
-__global__ void kernel_shared_conflict_nk(float* A, float* B, float* C, int M, int N, int K) {
+__global__ void kernel_smem_read_conflict_nk(float* A, float* B, float* C, int M, int N, int K) {
+    // gridDim (N/T, M/T)
     int tx = threadIdx.x; 
     int ty = threadIdx.y;
-    int row = blockIdx.y * TILE_SIZE + ty;
-    int col = blockIdx.x * TILE_SIZE + tx;
+    int n_start = blockIdx.x * TILE_SIZE;
+    int m_start = blockIdx.y * TILE_SIZE;
 
     __shared__ float Tile_A[TILE_SIZE][TILE_SIZE];
     __shared__ float Tile_B[TILE_SIZE][TILE_SIZE];
 
     float ans = 0.0f;
     for (int ph = 0; ph < (K + TILE_SIZE - 1) / TILE_SIZE; ph++) {
-        // Load A into Shared Memory (Coalesced)
-        if (row < M && (ph * TILE_SIZE + tx) < K)
-            Tile_A[ty][tx] = A[row * K + ph * TILE_SIZE + tx];
+        // Load A into Shared Memory [m_start, k_start]
+        int k_start = ph * TILE_SIZE;
+        if (m_start+ty < M && k_start+tx < K)
+            Tile_A[ty][tx] = A[(m_start+ty) * K + (k_start+tx)];
         else 
             Tile_A[ty][tx] = 0.0f;
 
-        // Load B into Shared Memory (Coalesced Global Load)
-        // b_row maps to C's column (N dimension), b_col maps to K dimension
-        int b_row = blockIdx.x * TILE_SIZE + ty;
-        int b_col = ph * TILE_SIZE + tx;
-        if (b_row < N && b_col < K)
-            Tile_B[ty][tx] = B[b_row * K + b_col]; // Standard store
+        // Load B into Shared Memory [n_start, k_start]
+        if (n_start+ty < N && k_start+tx < K)
+            Tile_B[ty][tx] = B[(n_start+ty) * K + (k_start+tx)];
         else 
             Tile_B[ty][tx] = 0.0f;
 
@@ -59,40 +81,40 @@ __global__ void kernel_shared_conflict_nk(float* A, float* B, float* C, int M, i
         // Compute Phase
         for (int k = 0; k < TILE_SIZE; k++) {
             // Reading Tile_B[tx][k] causes column-wise access.
-            // In FP16 with TILE_SIZE=32, this results in a 16-way bank conflict.
+            // In FP32 with TILE_SIZE=32, this results in a 32-way bank conflict.
             ans += Tile_A[ty][k] * Tile_B[tx][k];
         }
         __syncthreads();
     }
-    if (row < M && col < N) 
-        C[row * N + col] = ans;
+    if (m_start+ty < M && n_start+tx < N) 
+        C[(m_start+ty) * N + (n_start+tx)] = ans;
 }
 
 // ---------------------------------------------------------
-// Kernel 3: Shared Memory Optimized (Transposed Store)
+// Kernel 3: Shared Memory Optimized (Transposed Store, Write Bank Conflict)
 // ---------------------------------------------------------
-__global__ void kernel_shared_optimized_nk(float* A, float* B, float* C, int M, int N, int K) {
+__global__ void kernel_smem_write_conflict_nk(float* A, float* B, float* C, int M, int N, int K) {
+    // gridDim (N/T, M/T)
     int tx = threadIdx.x; 
     int ty = threadIdx.y;
-    int row = blockIdx.y * TILE_SIZE + ty;
-    int col = blockIdx.x * TILE_SIZE + tx;
+    int n_start = blockIdx.x * TILE_SIZE;
+    int m_start = blockIdx.y * TILE_SIZE;
 
     __shared__ float Tile_A[TILE_SIZE][TILE_SIZE];
     __shared__ float Tile_B[TILE_SIZE][TILE_SIZE];
 
     float ans = 0.0f;
     for (int ph = 0; ph < (K + TILE_SIZE - 1) / TILE_SIZE; ph++) {
-        // Load A (Coalesced)
-        if (row < M && (ph * TILE_SIZE + tx) < K)
-            Tile_A[ty][tx] = A[row * K + ph * TILE_SIZE + tx];
+        // Load A into Shared Memory [m_start, k_start]
+        int k_start = ph * TILE_SIZE;
+        if (m_start+ty < M && k_start+tx < K)
+            Tile_A[ty][tx] = A[(m_start+ty) * K + (k_start+tx)];
         else 
             Tile_A[ty][tx] = 0.0f;
 
-        // Load B with Transposed Store
-        int b_row = blockIdx.x * TILE_SIZE + ty;
-        int b_col = ph * TILE_SIZE + tx;
-        if (b_row < N && b_col < K)
-            Tile_B[tx][ty] = B[b_row * K + b_col]; // Swap tx and ty for transposed store
+        // Load B into Shared Memory [n_start, k_start]
+        if (n_start+ty < N && k_start+tx < K)
+            Tile_B[tx][ty] = B[(n_start+ty) * K + (k_start+tx)];
         else 
             Tile_B[tx][ty] = 0.0f;
 
@@ -100,14 +122,14 @@ __global__ void kernel_shared_optimized_nk(float* A, float* B, float* C, int M, 
 
         // Compute Phase
         for (int k = 0; k < TILE_SIZE; k++) {
-            // Reading Tile_B[k][tx] is now row-wise access.
-            // Eliminates the severe 16-way conflict (reduces to FP16's inherent 2-way conflict).
+            // Reading Tile_B[tx][k] causes column-wise access.
+            // In FP32 with TILE_SIZE=32, this results in a 32-way bank conflict.
             ans += Tile_A[ty][k] * Tile_B[k][tx];
         }
         __syncthreads();
     }
-    if (row < M && col < N) 
-        C[row * N + col] = ans;
+    if (m_start+ty < M && n_start+tx < N) 
+        C[(m_start+ty) * N + (n_start+tx)] = ans;
 }
 
 
@@ -173,6 +195,7 @@ float benchmark_kernel(GemmKernel kernel, float* d_A, float* d_B, float* d_C,
     // Warmup
     for (int i = 0; i < WARMUP_ITER; ++i) {
         kernel<<<dimGrid, dimBlock>>>(d_A, d_B, d_C, M, N, K);
+        CUDA_CHECK(cudaGetLastError());
     }
     cudaDeviceSynchronize();
 
@@ -187,13 +210,52 @@ float benchmark_kernel(GemmKernel kernel, float* d_A, float* d_B, float* d_C,
     float total_ms = 0;
     cudaEventElapsedTime(&total_ms, start, stop);
     
-    float avg_ms = total_ms / RUN_ITER;
+    float avg_s = total_ms / RUN_ITER / 1e3;
+    float tflops = 2.0f * M * N * K * 1e-12f / avg_s;
 
     cudaEventDestroy(start);
     cudaEventDestroy(stop);
 
-    printf("[Benchmark] %-30s : %8.3f ms\n", kernel_name, avg_ms);
-    return avg_ms;
+    printf("[Benchmark] %-30s : %8.3f TFLOPS\n", kernel_name, tflops);
+    return tflops;
+}
+
+
+float benchmark_cublas(float* d_A, float* d_B, float* d_C, int M, int N, int K, dim3 dimGrid, dim3 dimBlock, const char* kernel_name) {
+    cudaEvent_t start, stop;
+    cudaEventCreate(&start);
+    cudaEventCreate(&stop);
+
+    cublasHandle_t handle;
+    CUBLAS_CHECK(cublasCreate(&handle));
+    CUBLAS_CHECK(cublasSetMathMode(handle, CUBLAS_PEDANTIC_MATH));
+
+    // Warmup
+    float alpha = 1.f, beta = 0.f;
+    for (int i = 0; i < WARMUP_ITER; ++i) {
+        CUBLAS_CHECK(cublasSgemm(handle, CUBLAS_OP_T, CUBLAS_OP_T, N, M, K, &alpha, d_B, K, d_A, K, &beta, d_C, N));
+    }
+    CUDA_CHECK(cudaDeviceSynchronize());
+
+    // Measurement
+    cudaEventRecord(start);
+    for (int i = 0; i < RUN_ITER; ++i) {
+        CUBLAS_CHECK(cublasSgemm(handle, CUBLAS_OP_T, CUBLAS_OP_T, N, M, K, &alpha, d_B, K, d_A, K, &beta, d_C, N));
+    }
+    cudaEventRecord(stop);
+    cudaEventSynchronize(stop);
+
+    float total_ms = 0;
+    cudaEventElapsedTime(&total_ms, start, stop);
+    float avg_s = total_ms / RUN_ITER / 1e3;
+    float tflops = 2.0f * M * N * K * 1e-12f / avg_s;
+
+    cudaEventDestroy(start);
+    cudaEventDestroy(stop);
+
+    printf("[Benchmark] %-30s : %8.3f TFLOPS\n", kernel_name, tflops);
+    return tflops;
+    cublasDestroy(handle);
 }
 
 // ---------------------------------------------------------
@@ -231,10 +293,13 @@ int main() {
     printf("Matrix Size: M=%d, N=%d, K=%d\n", M, N, K);
     printf("Iterations: Warmup=%d, Run=%d\n\n", WARMUP_ITER, RUN_ITER);
 
+    // cuBLAS reference
+    benchmark_cublas(d_A, d_B, d_C, M, N, K, dimGrid, dimBlock, "cuBLAS");
+
     // Run Benchmarks
     benchmark_kernel(kernel_naive_nk, d_A, d_B, d_C, M, N, K, dimGrid, dimBlock, "Naive (Global Memory)");
-    benchmark_kernel(kernel_shared_conflict_nk, d_A, d_B, d_C, M, N, K, dimGrid, dimBlock, "Shared Memory (Conflict)");
-    benchmark_kernel(kernel_shared_optimized_nk, d_A, d_B, d_C, M, N, K, dimGrid, dimBlock, "Shared Memory (Transposed)");
+    benchmark_kernel(kernel_smem_read_conflict_nk, d_A, d_B, d_C, M, N, K, dimGrid, dimBlock, "Shared Memory (Read Bank Conflict)");
+    benchmark_kernel(kernel_smem_write_conflict_nk, d_A, d_B, d_C, M, N, K, dimGrid, dimBlock, "Shared Memory (Write Bank Conflict)");
     benchmark_kernel(kernel_shared_swizzled_nk, d_A, d_B, d_C, M, N, K, dimGrid, dimBlock, "Shared Memory (Swizzled)");
 
     // Cleanup
