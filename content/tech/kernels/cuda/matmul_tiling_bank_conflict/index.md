@@ -8,16 +8,18 @@ series: ["GEMM Optimization"]
 summary: "A step-by-step guide to optimizing FP32 CUDA GEMM kernels. Learn how to overcome warp-level memory coalescing bottlenecks, eliminate 32-way shared memory bank conflicts using memory padding, and implement zero-waste XOR address swizzling."
 ---
 
-This article explores the progressive optimization of FP32 General Matrix Multiplication (GEMM) on NVIDIA GPUs. By evolving from a naive memory-bound implementation to an architecturally aware kernel utilizing tiling and XOR swizzling, we achieve a 10.5x speedup on an RTX 3060 Ti.
-The following results were measured for $M=N=K=4096$ with $TILE\_SIZE=32$.
+This article explores the progressive optimization of FP32 General Matrix Multiplication (GEMM) on NVIDIA GPUs. By evolving from a naive memory-bound implementation to an architecturally aware kernel utilizing tiling and XOR swizzling, we achieve a 12.8x speedup on an H100.
+The following results were measured for $M=N=K=4096$ with $TILE\_SIZE=32$. TFLOPS counts $2MNK$ floating-point operations. The cuBLAS row is FP32 CUDA-core math (`CUBLAS_PEDANTIC_MATH`).
 
-| Optimization Phase          | Execution Time (ms) | Key Improvement / Bottleneck Addressed |
-|-----------------------------|---------------------|---------------------------|
-| Naive (Global Memory)       | $1044.31$           | Uncoalesced HBM Access         |
-| Shared (Conflict)           | $275.40$            | HBM Coalescing / 32-way Smem Read Conflict      |
-| Transposed (Read Optimized) | $122.77$            | Eliminated 32-way Smem Read Conflict / 32-way Smem Write Conflict |
-| Swizzled (Final)            | $99.31$             | Eliminated 32-way Smem Write Conflict |
+| Optimization Phase              | TFLOPS  | Key Improvement / Bottleneck Addressed |
+|---------------------------------|---------|----------------------------------------|
+| Naive (Global Memory)           | $0.498$ | Uncoalesced HBM Access |
+| Shared (Read Bank Conflict)     | $1.716$ | HBM Coalescing / 32-way Smem Read Conflict |
+| Shared (Write Bank Conflict)    | $5.943$ | Eliminated 32-way Smem Read Conflict / 32-way Smem Write Conflict |
+| Shared (Swizzled)                | $6.359$ | No Smem Bank Conflict on Read or Write |
+| cuBLAS FP32                     | $49.205$| Library reference |
 
+All five rows use FP32 CUDA cores, not Tensor Cores. On this H100 SXM the FP32 CUDA-core peak is $67$ TFLOPS. cuBLAS reaches $49.2$ TFLOPS, about $73\%$ of that peak. The swizzled kernel removes both the 32-way read conflict and the 32-way write conflict. Its shared-memory loads and stores are conflict-free, and it still reaches only $6.36$ TFLOPS, about $9.5\%$ of the peak and $7.7\times$ short of cuBLAS. With $TILE\_SIZE=32$, each phase moves $8192$ bytes and performs $65536$ FLOPs, so the arithmetic intensity is $8$ FLOP/byte. At $3.35$ TB/s of HBM that roofline is about $27$ TFLOPS, still far below the CUDA-core peak. The remaining gap is the single accumulator per thread and the lack of overlap between global loads and FMAs.
 
 ## The Naive GEMM and Warp-Level Memory Strides
 
