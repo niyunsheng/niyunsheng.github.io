@@ -1,4 +1,4 @@
-// nvcc -arch=sm_90 --ptxas-options=-v gemm_nk_test.cu -lcublas -o gemm_nk_test && ./gemm_nk_test
+// nvcc -arch=sm_90 --ptxas-options=-v fp32_gemm_nk_test.cu -lcublas -o fp32_gemm_nk_test && ./fp32_gemm_nk_test
 #include <stdio.h>
 #include <stdlib.h>
 #include <cuda_runtime.h>
