@@ -1,7 +1,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <cuda_runtime.h>
-#include <cuda_fp16.h>
 
 #define TILE_SIZE 32
 #define WARMUP_ITER 2
