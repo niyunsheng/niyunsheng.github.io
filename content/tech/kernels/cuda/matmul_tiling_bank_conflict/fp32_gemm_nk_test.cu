@@ -112,7 +112,7 @@ __global__ void kernel_smem_write_conflict_nk(float* A, float* B, float* C, int 
         else 
             Tile_A[ty][tx] = 0.0f;
 
-        // Load B into Shared Memory [n_start, k_start]
+        // Load B into Shared Memory [n_start, k_start], transposed, write bank conflict
         if (n_start+ty < N && k_start+tx < K)
             Tile_B[tx][ty] = B[(n_start+ty) * K + (k_start+tx)];
         else 
@@ -137,48 +137,111 @@ __global__ void kernel_smem_write_conflict_nk(float* A, float* B, float* C, int 
 // Kernel 4: Shared Memory Swizzled (Zero Conflict, Zero Waste)
 // ---------------------------------------------------------
 
-// Helper macro for Swizzle address calculation
-#define SWIZZLE(row, col) (row * TILE_SIZE + (col ^ row))
+// Helper macro for Swizzle address calculation, width is TILE_SIZE, keep original row, change col
+#define SWIZZLE_COL(row, col) (col ^ row)
 
 __global__ void kernel_shared_swizzled_nk(float* A, float* B, float* C, int M, int N, int K) {
+    // gridDim (N/T, M/T)
     int tx = threadIdx.x; 
     int ty = threadIdx.y;
-    int row = blockIdx.y * TILE_SIZE + ty;
-    int col = blockIdx.x * TILE_SIZE + tx;
+    int n_start = blockIdx.x * TILE_SIZE;
+    int m_start = blockIdx.y * TILE_SIZE;
 
     __shared__ float Tile_A[TILE_SIZE][TILE_SIZE];
-    __shared__ float Tile_B[TILE_SIZE * TILE_SIZE]; // 1D array for explicit address control
+    __shared__ float Tile_B[TILE_SIZE][TILE_SIZE];
 
     float ans = 0.0f;
     for (int ph = 0; ph < (K + TILE_SIZE - 1) / TILE_SIZE; ph++) {
-        // Load A (Coalesced)
-        if (row < M && (ph * TILE_SIZE + tx) < K)
-            Tile_A[ty][tx] = A[row * K + ph * TILE_SIZE + tx];
+        // Load A into Shared Memory [m_start, k_start]
+        int k_start = ph * TILE_SIZE;
+        if (m_start+ty < M && k_start+tx < K)
+            Tile_A[ty][tx] = A[(m_start+ty) * K + (k_start+tx)];
         else 
             Tile_A[ty][tx] = 0.0f;
 
-        // Load B with Swizzled Write (Transposed logically)
-        int b_row = blockIdx.x * TILE_SIZE + ty;
-        int b_col = ph * TILE_SIZE + tx;
-        if (b_row < N && b_col < K) {
-            // Logical transpose: row=tx, col=ty. Apply XOR Swizzle.
-            Tile_B[SWIZZLE(tx, ty)] = B[b_row * K + b_col]; 
-        } else {
-            Tile_B[SWIZZLE(tx, ty)] = 0.0f;
-        }
+        // Load B into Shared Memory [n_start, k_start], transposed, write bank conflict
+        if (n_start+ty < N && k_start+tx < K)
+            Tile_B[tx][SWIZZLE_COL(tx, ty)] = B[(n_start+ty) * K + (k_start+tx)];
+        else 
+            Tile_B[tx][SWIZZLE_COL(tx, ty)] = 0.0f;
 
         __syncthreads();
 
-        // Compute Phase with Swizzled Read
+        // Compute Phase
         for (int k = 0; k < TILE_SIZE; k++) {
-            // Read expects logical row=k, col=tx. Apply exact same XOR Swizzle.
-            ans += Tile_A[ty][k] * Tile_B[SWIZZLE(k, tx)];
+            // Reading Tile_B[tx][k] causes column-wise access.
+            // In FP32 with TILE_SIZE=32, this results in a 32-way bank conflict.
+            ans += Tile_A[ty][k] * Tile_B[k][SWIZZLE_COL(k, tx)];
         }
         __syncthreads();
     }
-    if (row < M && col < N) 
-        C[row * N + col] = ans;
+    if (m_start+ty < M && n_start+tx < N) 
+        C[(m_start+ty) * N + (n_start+tx)] = ans;
 }
+
+
+// ---------------------------------------------------------
+// Kernel 5: Thread coarsening
+// ---------------------------------------------------------
+
+#define THREAD_COARSENING_FACTOR 4
+
+__global__ void kernel_shared_swizzled_thread_coarsened_nk(float* A, float* B, float* C, int M, int N, int K) {
+    // gridDim (N/c*T, M/c*T)
+    int tx = threadIdx.x; 
+    int ty = threadIdx.y;
+    int n_start = blockIdx.x * TILE_SIZE * THREAD_COARSENING_FACTOR;
+    int m_start = blockIdx.y * TILE_SIZE * THREAD_COARSENING_FACTOR;
+
+    __shared__ float Tile_A[TILE_SIZE*THREAD_COARSENING_FACTOR][TILE_SIZE];
+    __shared__ float Tile_B[TILE_SIZE*THREAD_COARSENING_FACTOR][TILE_SIZE];
+
+    float ans[THREAD_COARSENING_FACTOR][THREAD_COARSENING_FACTOR] = {0.0f};
+    for (int ph = 0; ph < (K + TILE_SIZE - 1) / TILE_SIZE; ph++) {
+        int k_start = ph * TILE_SIZE;
+
+        #pragma unroll
+        for(int c = 0; c < THREAD_COARSENING_FACTOR; c++) {
+            // Load A into Shared Memory [m_start, k_start]
+            if (m_start+c*TILE_SIZE+ty < M && k_start+tx < K)
+                Tile_A[ty+c*TILE_SIZE][tx] = A[(m_start+c*TILE_SIZE+ty) * K + (k_start+tx)];
+            else 
+                Tile_A[ty+c*TILE_SIZE][tx] = 0.0f;
+
+            // Load B into Shared Memory [n_start, k_start], transposed, write bank conflict
+            if (n_start+c*TILE_SIZE+ty < N && k_start+tx < K)
+                Tile_B[tx+c*TILE_SIZE][SWIZZLE_COL(tx, ty)] = B[(n_start+c*TILE_SIZE+ty) * K + (k_start+tx)];
+            else 
+                Tile_B[tx+c*TILE_SIZE][SWIZZLE_COL(tx, ty)] = 0.0f;
+        }
+
+        __syncthreads();
+
+        // Compute Phase
+        
+        
+        for (int k = 0; k < TILE_SIZE; k++) {
+            #pragma unroll
+            for(int cm = 0; cm < THREAD_COARSENING_FACTOR; cm++) {
+                #pragma unroll
+                for(int cn = 0; cn < THREAD_COARSENING_FACTOR; cn++) {
+                    // Reading Tile_B[tx][k] causes column-wise access.
+                    // In FP32 with TILE_SIZE=32, this results in a 32-way bank conflict.
+                    ans[cm][cn] += Tile_A[ty+cm*TILE_SIZE][k] * Tile_B[k+cn*TILE_SIZE][SWIZZLE_COL(k, tx)];
+                }
+            }
+        }
+        
+        __syncthreads();
+    }
+    #pragma unroll
+    for(int cm = 0; cm < THREAD_COARSENING_FACTOR; cm++)
+        #pragma unroll
+        for(int cn = 0; cn < THREAD_COARSENING_FACTOR; cn++)
+            if (m_start+ty+cm*TILE_SIZE < M && n_start+tx+cn*TILE_SIZE < N) 
+                C[(m_start+ty+cm*TILE_SIZE) * N + (n_start+tx+cn*TILE_SIZE)] = ans[cm][cn];
+}
+
 
 // ---------------------------------------------------------
 // Benchmark Sub-function
@@ -187,7 +250,7 @@ __global__ void kernel_shared_swizzled_nk(float* A, float* B, float* C, int M, i
 typedef void (*GemmKernel)(float*, float*, float*, int, int, int);
 
 float benchmark_kernel(GemmKernel kernel, float* d_A, float* d_B, float* d_C, 
-                       int M, int N, int K, dim3 dimGrid, dim3 dimBlock, const char* kernel_name) {
+                       int M, int N, int K, dim3 dimGrid, dim3 dimBlock, const char* kernel_name, float* h_C_ref) {
     cudaEvent_t start, stop;
     cudaEventCreate(&start);
     cudaEventCreate(&stop);
@@ -197,6 +260,17 @@ float benchmark_kernel(GemmKernel kernel, float* d_A, float* d_B, float* d_C,
         kernel<<<dimGrid, dimBlock>>>(d_A, d_B, d_C, M, N, K);
         CUDA_CHECK(cudaGetLastError());
     }
+    int size_C = sizeof(float) * M * N;
+    float *h_C = (float*)malloc(size_C);
+    cudaMemcpy(h_C, d_C, size_C, cudaMemcpyDeviceToHost);
+    for(int i = 0; i < M; i++) {
+        for(int j = 0; j < N; j++) {
+            if(fabsf(h_C[i*N+j] - h_C_ref[i*N+j]) > 1e-6f) {
+                printf("Error at (%d, %d): %f != %f\n", i, j, h_C[i*N+j], h_C_ref[i*N+j]);
+            }
+        }
+    }
+    free(h_C);
     cudaDeviceSynchronize();
 
     // Measurement
@@ -254,8 +328,8 @@ float benchmark_cublas(float* d_A, float* d_B, float* d_C, int M, int N, int K, 
     cudaEventDestroy(stop);
 
     printf("[Benchmark] %-30s : %8.3f TFLOPS\n", kernel_name, tflops);
-    return tflops;
     cublasDestroy(handle);
+    return tflops;
 }
 
 // ---------------------------------------------------------
@@ -271,7 +345,7 @@ int main() {
 
     float *h_A = (float*)malloc(size_A);
     float *h_B = (float*)malloc(size_B);
-    float *h_C = (float*)malloc(size_C);
+    float *h_C_ref = (float*)malloc(size_C);
     
     // Host Initialization
     for (int i = 0; i < M * K; ++i) h_A[i] = 0.01f;
@@ -295,16 +369,21 @@ int main() {
 
     // cuBLAS reference
     benchmark_cublas(d_A, d_B, d_C, M, N, K, dimGrid, dimBlock, "cuBLAS");
+    cudaMemcpy(h_C_ref, d_C, size_C, cudaMemcpyDeviceToHost);
 
     // Run Benchmarks
-    benchmark_kernel(kernel_naive_nk, d_A, d_B, d_C, M, N, K, dimGrid, dimBlock, "Naive (Global Memory)");
-    benchmark_kernel(kernel_smem_read_conflict_nk, d_A, d_B, d_C, M, N, K, dimGrid, dimBlock, "Shared Memory (Read Bank Conflict)");
-    benchmark_kernel(kernel_smem_write_conflict_nk, d_A, d_B, d_C, M, N, K, dimGrid, dimBlock, "Shared Memory (Write Bank Conflict)");
-    benchmark_kernel(kernel_shared_swizzled_nk, d_A, d_B, d_C, M, N, K, dimGrid, dimBlock, "Shared Memory (Swizzled)");
+    benchmark_kernel(kernel_naive_nk, d_A, d_B, d_C, M, N, K, dimGrid, dimBlock, "Naive (Global Memory)", h_C_ref);
+    benchmark_kernel(kernel_smem_read_conflict_nk, d_A, d_B, d_C, M, N, K, dimGrid, dimBlock, "Shared Memory (Read Bank Conflict)", h_C_ref);
+    benchmark_kernel(kernel_smem_write_conflict_nk, d_A, d_B, d_C, M, N, K, dimGrid, dimBlock, "Shared Memory (Write Bank Conflict)", h_C_ref);
+    benchmark_kernel(kernel_shared_swizzled_nk, d_A, d_B, d_C, M, N, K, dimGrid, dimBlock, "Shared Memory (Swizzled)", h_C_ref);
+    
+    dim3 dimGrid_coarsened((N + TILE_SIZE*THREAD_COARSENING_FACTOR - 1) / (TILE_SIZE*THREAD_COARSENING_FACTOR), (M + TILE_SIZE*THREAD_COARSENING_FACTOR - 1) / (TILE_SIZE*THREAD_COARSENING_FACTOR));
+    benchmark_kernel(kernel_shared_swizzled_thread_coarsened_nk, d_A, d_B, d_C, M, N, K, dimGrid_coarsened, dimBlock, "Thread coarsening", h_C_ref);
+
 
     // Cleanup
     cudaFree(d_A); cudaFree(d_B); cudaFree(d_C);
-    free(h_A); free(h_B); free(h_C);
+    free(h_A); free(h_B); free(h_C_ref);
 
     return 0;
 }

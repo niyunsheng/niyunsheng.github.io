@@ -5,21 +5,22 @@ date: 2026-03-22T08:00:00+08:00
 tags: ["CUDA", "GEMM", "Shared Memory", "Bank Conflict", "Swizzling"]
 categories: ["Kernels"]
 series: ["GEMM Optimization"]
-summary: "A step-by-step guide to optimizing FP32 CUDA GEMM kernels. Learn how to overcome warp-level memory coalescing bottlenecks, eliminate 32-way shared memory bank conflicts using memory padding, and implement zero-waste XOR address swizzling."
+summary: "A step-by-step guide to optimizing FP32 CUDA GEMM kernels: fix uncoalesced global loads, remove shared-memory bank conflicts with XOR swizzling, then raise arithmetic intensity with thread coarsening."
 ---
 
-This article explores the progressive optimization of FP32 General Matrix Multiplication (GEMM) on NVIDIA GPUs. By evolving from a naive memory-bound implementation to an architecturally aware kernel utilizing tiling and XOR swizzling, we achieve a 12.8x speedup on an H100.
-The following results were measured for $M=N=K=4096$ with $TILE\_SIZE=32$. TFLOPS counts $2MNK$ floating-point operations. The cuBLAS row is FP32 CUDA-core math (`CUBLAS_PEDANTIC_MATH`).
+This article explores the progressive optimization of FP32 General Matrix Multiplication (GEMM) on NVIDIA GPUs. By evolving from a naive memory-bound implementation to tiling, XOR swizzling, and thread coarsening, the kernel goes from $0.498$ to $26.6$ TFLOPS on an H100, a $53.5\times$ speedup. Swizzling alone reaches $6.24$ TFLOPS, $12.5\times$ over the naive kernel.
+The following results were measured for $M=N=K=4096$ with $TILE\_SIZE=32$. The coarsened kernel uses `THREAD_COARSENING_FACTOR` $4$, so each block covers a $128 \times 128$ output tile. TFLOPS counts $2MNK$ floating-point operations. The cuBLAS row is FP32 CUDA-core math (`CUBLAS_PEDANTIC_MATH`).
 
 | Optimization Phase              | TFLOPS  | Key Improvement / Bottleneck Addressed |
 |---------------------------------|---------|----------------------------------------|
 | Naive (Global Memory)           | $0.498$ | Uncoalesced HBM Access |
 | Shared (Read Bank Conflict)     | $1.716$ | HBM Coalescing / 32-way Smem Read Conflict |
-| Shared (Write Bank Conflict)    | $5.943$ | Eliminated 32-way Smem Read Conflict / 32-way Smem Write Conflict |
-| Shared (Swizzled)                | $6.359$ | No Smem Bank Conflict on Read or Write |
-| cuBLAS FP32                     | $49.205$| Library reference |
+| Shared (Write Bank Conflict)    | $5.942$ | Eliminated 32-way Smem Read Conflict / 32-way Smem Write Conflict |
+| Shared (Swizzled)               | $6.237$ | No Smem Bank Conflict on Read or Write |
+| Thread Coarsening ($c=4$)       | $26.622$| $4 \times 4$ Register Tile / Arithmetic Intensity $32$ FLOP/byte |
+| cuBLAS FP32                     | $49.217$| Library reference |
 
-All five rows use FP32 CUDA cores, not Tensor Cores. On this H100 SXM the FP32 CUDA-core peak is $67$ TFLOPS. cuBLAS reaches $49.2$ TFLOPS, about $73\%$ of that peak. The swizzled kernel removes both the 32-way read conflict and the 32-way write conflict. Its shared-memory loads and stores are conflict-free, and it still reaches only $6.36$ TFLOPS, about $9.5\%$ of the peak and $7.7\times$ short of cuBLAS. With $TILE\_SIZE=32$, each phase moves $8192$ bytes and performs $65536$ FLOPs, so the arithmetic intensity is $8$ FLOP/byte. At $3.35$ TB/s of HBM that roofline is about $27$ TFLOPS, still far below the CUDA-core peak. The remaining gap is the single accumulator per thread and the lack of overlap between global loads and FMAs.
+All six rows use FP32 CUDA cores, not Tensor Cores. On this H100 SXM the FP32 peak is $67$ TFLOPS, and cuBLAS reaches $49.2$, about $73\%$ of that peak. Swizzling removes both bank conflicts, but one output per thread only gives $8$ FLOP/byte. Thread coarsening raises that to $32$ FLOP/byte and reaches $26.6$ TFLOPS.
 
 ## The Naive GEMM and Warp-Level Memory Strides
 
@@ -218,37 +219,9 @@ Because `ty` is constant during the load warp, all 32 threads write to the same 
 
 However, this executes only $1$ time per block phase. We traded a conflict in a high-frequency loop for a conflict in a low-frequency loop.
 
-## Eliminating All Bank Conflicts: Padding and Swizzling
+## Eliminating the Write Conflict with Swizzling
 
-While Kernel 3 hides the latency of the write conflict, achieving 100% shared memory bandwidth requires eliminating it entirely. We have two primary methods: spatial modification (Padding) and logical permutation (Swizzling).
-
-### Method 1: Memory Padding (The Spatial Trade-off)
-
-The root cause of the write conflict is that the row stride ($32$ floats) perfectly wraps around the $32$ banks. Padding breaks this alignment by adding a dummy column, inflating the row stride to $33$ floats.
-
-```cpp
-#define TILE_SIZE 32
-#define PADDING 1
-
-// Padded Shared Memory Declaration
-__shared__ float Tile_B[TILE_SIZE][TILE_SIZE + PADDING];
-```
-
-**Mathematical Resolution:**
-With the new stride of $33$, when thread `tx` writes to `Tile_B[tx][ty]`, the bank index becomes:
-
-$$\text{Bank} = (tx \times 33 + ty) \pmod{32} = (tx + ty) \pmod{32}$$
-
-As `tx` goes from $0$ to $31$, `(tx + ty)` hits 32 unique values modulo 32. Perfect 0-way conflict!
-
-**The Flaw: SRAM Waste** 
-We waste 1 float per row ($\approx 3.1\%$ capacity waste). While small for FP32, SRAM is a strictly limited resource that dictates block occupancy.
-
-### Method 2: Address Swizzling (The Zero-Waste Solution)
-
-To achieve a 0-way conflict without inflating the memory footprint, we keep the array at $32 \times 32$ but scramble the logical mapping of coordinates to physical addresses using a bitwise XOR (`^`) bijection.
-
-For a $32 \times 32$ tile of `float` types, applying a block-aware XOR swizzle logic operates as follows:
+The write conflict comes from a row stride of $32$ floats, which wraps onto the same bank. XOR swizzling keeps the $32 \times 32$ allocation and permutes the column instead:
 
 ```cpp
 // ---------------------------------------------------------
@@ -307,4 +280,85 @@ $$\text{Bank} = (tx \times 32 + (ty \oplus tx)) \pmod{32} = (ty \oplus tx) \pmod
 Because `ty` is constant for the warp, XORing it with `tx` ($0 \to 31$) deterministically produces 32 unique integers from $0 \to 31$. Every thread hits a different bank.
 
 When the compute phase reads the data back using the exact same `SWIZZLE(k, tx)` macro, the bijection of XOR ensures data is fetched correctly. The underlying physical routing guarantees a 0-way bank conflict for both reads and writes, utilizing 100% of the SRAM bandwidth with zero wasted capacity.
+
+## Thread Coarsening
+
+Swizzling does not change how much data a phase moves. One output per thread, with a square tile of width $T$ and $BK = T$, gives
+
+$$\text{AI} = \frac{2T \cdot T \cdot T}{2 \cdot T \cdot T \cdot 4} = \frac{T}{4}$$
+
+For $T = 32$ that is $8$ FLOP/byte. At $3.35$ TB/s the HBM roofline is about $27$ TFLOPS, and the swizzled kernel's $6.24$ TFLOPS sits well below it.
+
+Thread coarsening keeps the $32 \times 32$ block and lets each thread compute a $c \times c$ output tile. The block tile grows to $(cT) \times (cT)$ while the K tile stays $T$ wide:
+
+$$\text{AI} = \frac{2 \cdot cT \cdot cT \cdot T}{2 \cdot cT \cdot T \cdot 4} = \frac{cT}{4}$$
+
+The intensity scales with $c$. At $c = 4$ the output tile is $128 \times 128$, shared memory holds two $128 \times 32$ tiles, and the intensity is $32$ FLOP/byte. The measured result is $26.6$ TFLOPS. The grid is divided by $cT$ instead of $T$, and the XOR still applies only to the $32$-wide column.
+
+```cpp
+// ---------------------------------------------------------
+// Kernel 5: Swizzled + Thread Coarsening (c = 4)
+// One 32x32 block computes a 128x128 output tile.
+// ---------------------------------------------------------
+#define SWIZZLE_COL(row, col) (col ^ row)
+
+__global__ void kernel_shared_swizzled_thread_coarsened_nk(
+    float* A, float* B, float* C, int M, int N, int K) {
+    int tx = threadIdx.x;
+    int ty = threadIdx.y;
+    int n_start = blockIdx.x * TILE_SIZE * THREAD_COARSENING_FACTOR;
+    int m_start = blockIdx.y * TILE_SIZE * THREAD_COARSENING_FACTOR;
+
+    __shared__ float Tile_A[TILE_SIZE * THREAD_COARSENING_FACTOR][TILE_SIZE];
+    __shared__ float Tile_B[TILE_SIZE * THREAD_COARSENING_FACTOR][TILE_SIZE];
+
+    float ans[THREAD_COARSENING_FACTOR][THREAD_COARSENING_FACTOR] = {0.0f};
+    for (int ph = 0; ph < (K + TILE_SIZE - 1) / TILE_SIZE; ph++) {
+        int k_start = ph * TILE_SIZE;
+
+        #pragma unroll
+        for (int c = 0; c < THREAD_COARSENING_FACTOR; c++) {
+            if (m_start + c * TILE_SIZE + ty < M && k_start + tx < K)
+                Tile_A[ty + c * TILE_SIZE][tx] =
+                    A[(m_start + c * TILE_SIZE + ty) * K + (k_start + tx)];
+            else
+                Tile_A[ty + c * TILE_SIZE][tx] = 0.0f;
+
+            // Column XOR only. The coarse row offset stays outside SWIZZLE_COL.
+            if (n_start + c * TILE_SIZE + ty < N && k_start + tx < K)
+                Tile_B[tx + c * TILE_SIZE][SWIZZLE_COL(tx, ty)] =
+                    B[(n_start + c * TILE_SIZE + ty) * K + (k_start + tx)];
+            else
+                Tile_B[tx + c * TILE_SIZE][SWIZZLE_COL(tx, ty)] = 0.0f;
+        }
+
+        __syncthreads();
+
+        // k stays outside cm/cn so each loaded A and B value feeds c FMAs,
+        // and so the 32-step k loop is not fully unrolled.
+        for (int k = 0; k < TILE_SIZE; k++) {
+            #pragma unroll
+            for (int cm = 0; cm < THREAD_COARSENING_FACTOR; cm++) {
+                #pragma unroll
+                for (int cn = 0; cn < THREAD_COARSENING_FACTOR; cn++) {
+                    ans[cm][cn] += Tile_A[ty + cm * TILE_SIZE][k] *
+                        Tile_B[k + cn * TILE_SIZE][SWIZZLE_COL(k, tx)];
+                }
+            }
+        }
+
+        __syncthreads();
+    }
+
+    #pragma unroll
+    for (int cm = 0; cm < THREAD_COARSENING_FACTOR; cm++)
+        #pragma unroll
+        for (int cn = 0; cn < THREAD_COARSENING_FACTOR; cn++)
+            if (m_start + ty + cm * TILE_SIZE < M &&
+                n_start + tx + cn * TILE_SIZE < N)
+                C[(m_start + ty + cm * TILE_SIZE) * N +
+                  (n_start + tx + cn * TILE_SIZE)] = ans[cm][cn];
+}
+```
+
 
