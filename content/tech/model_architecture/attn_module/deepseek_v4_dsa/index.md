@@ -1,7 +1,6 @@
 ---
 title: "From MLA to DSA to HCA/CSA: DeepSeek V3.2 and V4 Attention"
 slug: "deepseek-mla-dsa-hca-csa"
-draft: true
 date: 2026-08-18T10:00:00+08:00
 tags: ["DeepSeek", "Sparse Attention", "MLA", "KV Cache", "DSA"]
 categories: ["Model Architecture"]
