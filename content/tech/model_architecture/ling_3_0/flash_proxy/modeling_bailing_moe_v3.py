@@ -327,11 +327,12 @@ def apply_rotary_pos_emb(q, k, cos, sin, unsqueeze_dim=1):
 
 
 class BailingMoeV3MLP(nn.Module):
-    def __init__(self, config: BailingMoeV3Config, intermediate_size: int):
+    def __init__(self, config: BailingMoeV3Config, intermediate_size: int, swiglu_limit: float | None = None):
         super().__init__()
         self.config = config
         self.hidden_size = config.hidden_size
         self.intermediate_size = intermediate_size
+        self.swiglu_limit = swiglu_limit
 
         self.gate_proj = nn.Linear(self.hidden_size, self.intermediate_size, bias=False)
         self.up_proj = nn.Linear(self.hidden_size, self.intermediate_size, bias=False)
@@ -339,7 +340,13 @@ class BailingMoeV3MLP(nn.Module):
         self.act_fn = ACT2FN[config.hidden_act]
 
     def forward(self, x):
-        return self.down_proj(self.act_fn(self.gate_proj(x)) * self.up_proj(x))
+        # reference code: https://github.com/vllm-project/vllm/pull/65088
+        gate = self.act_fn(self.gate_proj(x))
+        up = self.up_proj(x)
+        if self.swiglu_limit is not None:
+            gate = gate.clamp(max=self.swiglu_limit)
+            up = up.clamp(min=-self.swiglu_limit, max=self.swiglu_limit)
+        return self.down_proj(gate * up)
 
 
 class BailingMoeV3Gate(nn.Module):
@@ -411,21 +418,30 @@ class BailingMoeV3SparseMoeBlock(nn.Module):
     A mixed expert module containing shared experts.
     """
 
-    def __init__(self, config: BailingMoeV3Config):
+    def __init__(self, config: BailingMoeV3Config, layer_idx: int):
         super().__init__()
         self.config = config
         self.num_experts_per_tok = config.num_experts_per_tok
+        self.expert_limit = self._get_swiglu_limit(getattr(config, "expert_swiglu_limit_list", None), layer_idx)
+        shared_expert_limit = self._get_swiglu_limit(getattr(config, "shared_expert_swiglu_limit", None), layer_idx)
         self._setup_experts()
         self.gate = BailingMoeV3Gate(config)
         if config.num_shared_experts is not None:
             self.shared_experts = BailingMoeV3MLP(
-                config=config, intermediate_size=config.moe_shared_expert_intermediate_size * config.num_shared_experts
+                config=config, intermediate_size=config.moe_shared_expert_intermediate_size * config.num_shared_experts, swiglu_limit=shared_expert_limit
             )
+    
+    def _get_swiglu_limit(self, limit_list, layer_idx):
+        if not limit_list or layer_idx < 0 or layer_idx >= len(limit_list):
+            return None
+        limit = limit_list[layer_idx]
+        return None if limit == 0 else limit
+
 
     def _setup_experts(self):
         self.experts = nn.ModuleList(
             [
-                BailingMoeV3MLP(config=self.config, intermediate_size=self.config.moe_intermediate_size)
+                BailingMoeV3MLP(config=self.config, intermediate_size=self.config.moe_intermediate_size, swiglu_limit=self.expert_limit)
                 for _ in range(self.config.num_experts)
             ]
         )
@@ -934,7 +950,7 @@ class BailingMoeV3MTPLayer(nn.Module):
         self.eh_proj = nn.Linear(config.hidden_size * 2, config.hidden_size, bias=False)
         self.post_attention_layernorm = BailingMoeV3RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
         self.attention = BailingMoeV3MultiLatentAttention(config=config, layer_idx=layer_idx)
-        self.mlp = BailingMoeV3SparseMoeBlock(config)
+        self.mlp = BailingMoeV3SparseMoeBlock(config, layer_idx)
 
         self.hnorm = BailingMoeV3RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
         self.final_layernorm = BailingMoeV3RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
@@ -1014,7 +1030,7 @@ class BailingMoeV3DecoderLayer(nn.Module):
             self.attention = BailingMoeV3KimiDeltaAttention(config=config, layer_idx=layer_idx)
 
         self.mlp = (
-            BailingMoeV3SparseMoeBlock(config)
+            BailingMoeV3SparseMoeBlock(config, layer_idx)
             if (config.num_experts is not None and layer_idx >= config.first_k_dense_replace)
             else BailingMoeV3MLP(config=config, intermediate_size=config.intermediate_size)
         )
@@ -1556,7 +1572,7 @@ class BailingMoeV3ForCausalLM(BailingMoeV3PreTrainedModel, GenerationMixin):
             output_router_logits if output_router_logits is not None else self.config.output_router_logits
         )
         return_dict = return_dict if return_dict is not None else self.config.use_return_dict
-        run_mtp = labels is not None and self.num_nextn_predict_layers > 0
+        run_mtp = self.num_nextn_predict_layers > 0
         # decoder outputs consists of (dec_features, layer_state, dec_hidden, dec_attn)
         outputs = self.model(
             input_ids=input_ids,

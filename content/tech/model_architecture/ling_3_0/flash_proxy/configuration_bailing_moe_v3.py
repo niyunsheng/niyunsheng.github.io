@@ -61,6 +61,8 @@ class BailingMoeV3Config(PretrainedConfig):
         kda_safe_gate=False,
         kda_lower_bound=None,
         short_conv_kernel_size=4,
+        expert_swiglu_limit_list=None,
+        shared_expert_swiglu_limit=None,
         **kwargs,
     ):
         self.num_hidden_layers = num_hidden_layers
@@ -99,6 +101,8 @@ class BailingMoeV3Config(PretrainedConfig):
         self.moe_shared_expert_intermediate_size = moe_shared_expert_intermediate_size
         self.first_k_dense_replace = first_k_dense_replace
         self.output_router_logits = output_router_logits
+        self.expert_swiglu_limit_list = expert_swiglu_limit_list
+        self.shared_expert_swiglu_limit = shared_expert_swiglu_limit
 
         # Linear configs
         self.layer_group_size = layer_group_size
