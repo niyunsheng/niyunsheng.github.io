@@ -3,8 +3,8 @@ title: "Qwen3-VL: Template, Vision Tower, and a Causal Backbone"
 slug: "qwen3-vl"
 date: 2026-11-27T21:30:00+08:00
 tags: ["Qwen3-VL", "ViT", "M-RoPE"]
-categories: ["Model Architecture"]
-series: ["Open Model Architectures"]
+categories: ["Open Model Architectures"]
+series: ["vision language model"]
 summary: "Each image contributes N <|image_pad|> tokens. The ViT attends fully inside the image, the merger projects 2×2 patches to the language-model width, and those vectors replace the pad embeddings. The language model stays causally masked."
 ---
 
